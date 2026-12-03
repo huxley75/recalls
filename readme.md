@@ -3,7 +3,7 @@
 This Python script searches the U.S. Federal Register for recent notices from
 the National Highway Traffic Safety Administration (NHTSA), filters for
 automotive recall-related notices, and emails a daily digest. It keeps sent
-notice IDs for the latest seven calendar days in `_cache/recalls.txt`.
+notice IDs for the latest seven calendar days in '_cache/recalls.txt'
 
 ## Important coverage note
 

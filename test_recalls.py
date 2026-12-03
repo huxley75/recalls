@@ -1,19 +1,36 @@
+from contextlib import redirect_stdout
+from datetime import date
+from io import StringIO
 import json
 import os
 import tempfile
 import unittest
-from datetime import date
+from pathlib import Path
 from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
 
 import recalls
 
 
 class RecallNoticeTests(unittest.TestCase):
+    def test_incomplete_smtp_prints_digest_without_updating_cache(self):
+        output = StringIO()
+        with patch.dict(os.environ, {}, clear=True):
+            with patch("recalls.read_cache", return_value=[]), patch(
+                "recalls.fetch_recent_notices", return_value=[]
+            ), patch("recalls.write_cache") as write_cache, redirect_stdout(output):
+                recalls.run()
+
+        self.assertIn("displaying the digest locally", output.getvalue())
+        self.assertIn("No new matching automotive recall notices", output.getvalue())
+        write_cache.assert_not_called()
+
     def test_defaults_load_and_environment_values_take_precedence(self):
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as defaults_file:
             defaults_file.write("RECALL_EMAIL_TO=default@example.com\n")
             defaults_file.write("RECALL_EMAIL_FROM=default@example.com\n")
-            path = recalls.Path(defaults_file.name)
+            path = Path(defaults_file.name)
 
         try:
             with patch.dict(os.environ, {"RECALL_EMAIL_TO": "override@example.com"}, clear=False):

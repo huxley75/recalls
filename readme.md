@@ -84,6 +84,11 @@ cache. Then run the script without `--dry-run` to send a real test email:
 py -3 recalls.py
 ```
 
+If the SMTP host, sender, recipient, or required authentication settings are
+missing, a normal local run prints the digest to the console instead. It does
+not update the cache in this fallback mode, so notices can still be emailed
+after SMTP is configured.
+
 The first successful run may report notices from both yesterday and today.
 Subsequent runs skip notice IDs already emailed. If fetching or email delivery
 fails, the script exits with an error and does not update the cache, allowing

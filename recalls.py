@@ -172,15 +172,16 @@ def write_cache(entries, path=CACHE_PATH):
 def create_message(new_notices, today, start_date):
     message = EmailMessage()
     message["Subject"] = "Daily U.S. Automotive Recall Digest - %s" % today.isoformat()
-    message["From"] = os.environ["RECALL_EMAIL_FROM"]
+    sender = os.environ.get("RECALL_EMAIL_FROM")
+    if sender:
+        message["From"] = sender
     recipients = [
         address.strip()
-        for address in os.environ["RECALL_EMAIL_TO"].split(",")
+        for address in os.environ.get("RECALL_EMAIL_TO", "").split(",")
         if address.strip()
     ]
-    if not recipients:
-        raise ValueError("RECALL_EMAIL_TO must contain at least one recipient")
-    message["To"] = ", ".join(recipients)
+    if recipients:
+        message["To"] = ", ".join(recipients)
 
     lines = [
         "Daily U.S. Automotive Recall Notice Digest",
@@ -202,6 +203,18 @@ def create_message(new_notices, today, start_date):
     )
     message.set_content("\n".join(lines))
     return message, recipients
+
+
+def smtp_is_configured():
+    username = os.environ.get("RECALL_SMTP_USERNAME")
+    password = os.environ.get("RECALL_SMTP_PASSWORD")
+    recipients = os.environ.get("RECALL_EMAIL_TO", "").strip()
+    return bool(
+        os.environ.get("RECALL_SMTP_HOST", "").strip()
+        and os.environ.get("RECALL_EMAIL_FROM", "").strip()
+        and recipients
+        and bool(username) == bool(password)
+    )
 
 
 def send_email(message, recipients):
@@ -243,6 +256,11 @@ def run(dry_run=False):
     message, recipients = create_message(new_notices, today, start_date)
 
     if dry_run:
+        print(message.get_content(), end="")
+        return
+
+    if not smtp_is_configured():
+        print("SMTP is not fully configured; displaying the digest locally instead of emailing it.")
         print(message.get_content(), end="")
         return
 

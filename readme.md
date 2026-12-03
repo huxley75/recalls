@@ -51,10 +51,14 @@ either in `defaults.txt` or as environment variables:
 | `RECALL_SMTP_USERNAME` | No | SMTP login name |
 | `RECALL_SMTP_PASSWORD` | No | SMTP password or app password |
 
-If SMTP authentication is used, set both username and password. Do not put
-the SMTP password in `defaults.txt` or the script. Use an account dedicated to
-this task and follow your organization's secret-storage policy; Windows
-environment variables are not an encrypted secret store.
+The configured SMTP server advertises AUTH LOGIN/PLAIN. `send_email.py` prompts
+for the password when a username is configured and no password environment
+variable is set; it does not save the prompted password. For unattended
+scheduled email, set `RECALL_SMTP_PASSWORD` as a Windows user environment
+variable. Do not store the SMTP password in `defaults.txt` or the script. Use
+an account dedicated to this task and follow your organization's
+secret-storage policy; Windows environment variables are not an encrypted
+secret store.
 
 For example, set variables in PowerShell (replace the sample values):
 
@@ -69,7 +73,19 @@ For example, set variables in PowerShell (replace the sample values):
 
 Sign out and back in after setting user variables so Task Scheduler loads them.
 
-## Test manually
+## Send an SMTP test email
+
+Run this script to send a test message to the configured recipient(s):
+
+```powershell
+py -3 send_email.py
+```
+
+It uses the settings from `defaults.txt`, prompts for the SMTP password when
+needed, and reports connection or authentication errors without displaying
+the password.
+
+## Test the recall digest manually
 
 Open PowerShell in this folder and run:
 

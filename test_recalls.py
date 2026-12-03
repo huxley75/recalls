@@ -11,9 +11,31 @@ from contextlib import redirect_stdout
 from io import StringIO
 
 import recalls
+import send_email
 
 
 class RecallNoticeTests(unittest.TestCase):
+    def test_smtp_sender_prompts_for_password_without_sending_in_test(self):
+        with patch.dict(
+            os.environ,
+            {
+                "RECALL_SMTP_HOST": "smtp.example.com",
+                "RECALL_SMTP_USERNAME": "fleet@example.com",
+                "RECALL_EMAIL_FROM": "fleet@example.com",
+                "RECALL_EMAIL_TO": "manager@example.com",
+                "RECALL_SMTP_PASSWORD": "",
+            },
+            clear=True,
+        ), patch("send_email.load_defaults"), patch(
+            "send_email.getpass.getpass", return_value="test-password"
+        ), patch("send_email.send_email") as send:
+            self.assertEqual(send_email.main(), 0)
+            self.assertEqual(os.environ["RECALL_SMTP_PASSWORD"], "test-password")
+
+        message, recipients = send.call_args.args
+        self.assertEqual(message["Subject"], "SMTP test from the recall mailer")
+        self.assertEqual(recipients, ["manager@example.com"])
+
     def test_incomplete_smtp_prints_digest_without_updating_cache(self):
         output = StringIO()
         with patch.dict(os.environ, {}, clear=True):

@@ -59,33 +59,44 @@ The script uses only the Python standard library.
 
 ## Configure email
 
-Both `recalls.py` and `send_email.py` load `defaults.txt` at startup. Edit the
-existing `NAME=value` lines in that file; use one variable per line, without
-quotes. Windows environment variables override matching values in the file.
-The starter file contains the mailbox and server settings for this setup.
+Both `recalls.py` and `send_email.py` load `defaults.txt` at startup. For a new
+setup, make a local copy of the template:
+
+```powershell
+Copy-Item .\defaults-EXAMPLE.txt .\defaults.txt
+```
+
+If `defaults.txt` already exists, edit it instead of overwriting it. Replace
+each bracketed placeholder in the file with the real setting from your email
+provider, and remove the brackets. Use one `NAME=value` variable per line,
+without quotes. Windows environment variables override matching values in the
+file.
 
 The supported variables are:
 
-| Variable | Required | Example |
-| --- | --- | --- |
-| `RECALL_SMTP_HOST` | Yes | `mail.example.com` |
-| `RECALL_SMTP_PORT` | No | `587` (default); use `465` for implicit TLS |
-| `RECALL_EMAIL_FROM` | Yes | `fleet@example.com` |
-| `RECALL_EMAIL_TO` | Yes | `manager@example.com` or comma-separated recipients |
-| `RECALL_SMTP_USERNAME` | When authentication is used | SMTP login name |
-| `RECALL_SMTP_PASSWORD` | When authentication is used | SMTP password or app password |
+| Variable | What to set |
+| --- | --- |
+| `RECALL_SMTP_USERNAME` | SMTP login name, often the full mailbox address |
+| `RECALL_SMTP_HOST` | Outgoing SMTP server hostname supplied by your provider |
+| `RECALL_EMAIL_FROM` | Sender address permitted by the SMTP account |
+| `RECALL_EMAIL_TO` | One or more recipient addresses, separated by commas |
+| `RECALL_SMTP_PORT` | SMTP port number; commonly `587` for STARTTLS or `465` for implicit TLS |
+| `RECALL_SMTP_PASSWORD` | SMTP password or app password when authentication is required |
 
-For example, a complete configuration has this format (replace the sample
-values with the settings from your email provider):
+The template contains these variables:
 
 ```text
-RECALL_SMTP_HOST=mail.example.com
-RECALL_SMTP_PORT=587
-RECALL_SMTP_USERNAME=fleet@example.com
-RECALL_SMTP_PASSWORD=your-smtp-password
-RECALL_EMAIL_FROM=fleet@example.com
-RECALL_EMAIL_TO=manager@example.com,operations@example.com
+RECALL_SMTP_USERNAME=[USERNAME]
+RECALL_SMTP_HOST=[MAIL HOST]
+RECALL_EMAIL_FROM=[EMAIL SENDER]
+RECALL_EMAIL_TO=[COMMA SEPARATED EMAIL RECIPIENT LIST]
+RECALL_SMTP_PORT=[DEFAULT PORT]
+RECALL_SMTP_PASSWORD=[PASSWORD]
 ```
+
+For example, set `RECALL_SMTP_PORT` to the numeric port given by your provider
+(usually `587`); do not leave the `[DEFAULT PORT]` placeholder in place.
+Separate multiple `RECALL_EMAIL_TO` addresses with commas.
 
 The configured SMTP server advertises AUTH LOGIN/PLAIN. Set both username and
 password for authenticated sending. `send_email.py` prompts for the password
@@ -147,31 +158,41 @@ daily 06:00 task for `recalls.py`.
 
 ### Import using Task Scheduler
 
-1. Make sure `defaults.txt` is configured and the project remains at the path
-   referenced by the XML file.
+1. Configure `defaults.txt` and open PowerShell in the project folder. Get the
+   local paths and account SID:
 
-    <Command>[PATH TO PYTHON]</Command>
-    <Arguments>[PATH TO RECALLS.PY]</Arguments>
-    <WorkingDirectory>[PATH TO RECALLS DIRECTORY]</WorkingDirectory>
+   ```powershell
+   $python = (py -3 -c "import sys; print(sys.executable)").Trim()
+   $script = (Resolve-Path .\recalls.py).Path
+   $folder = (Get-Location).Path
+   whoami /user
+   ```
 
-2. Open Task Scheduler (`Win+R`, enter `taskschd.msc`).
-3. Select **Import Task...** from the **Actions** pane and choose
-   `Daily Automotive Recall Digest.xml` in this project folder.
-4. Review the **General** tab and confirm the task is for the intended Windows
-   account. The XML uses an interactive logon, so the account must be logged
-   in for the task to run. If using another account or computer, select the
-   correct account and verify the action's Python executable, script path, and
-   **Start in** directory.
-5. Confirm the trigger is daily at **06:00**, then save the task. If a task
-   with the same name already exists, confirm replacement only if you intend
-   to update it with these XML settings.
-6. Right-click the task and choose **Run** to test it. Check **History** and
-   **Last Run Result** if it fails.
+2. Edit `Daily Automotive Recall Digest.xml` in a text editor that preserves
+   its UTF-16 encoding. Replace the bracketed placeholders with the values
+   above:
+   - `<Command>`: the `$python` path to `python.exe`.
+   - `<Arguments>`: the `$script` path, including surrounding quotes, for
+     example `"D:\path with spaces\recalls.py"`.
+   - `<WorkingDirectory>`: the `$folder` path.
+   - `<UserId>`: the SID shown by `whoami /user`. Alternatively, import first
+     and select the account in the task's **General** tab.
+   - `<StartBoundary>`: set the desired first run date and local time in ISO
+     format, for example `2026-12-04T06:00:00-05:00`. The trigger repeats daily.
 
-The XML includes an action and working directory for this project. If Python
-or the project is moved, update those values in the task before saving. For
-unattended email delivery, ensure `RECALL_SMTP_PASSWORD` is available to the
-task account as described above.
+3. Open Task Scheduler (`Win+R`, enter `taskschd.msc`).
+4. Select **Import Task...** from the **Actions** pane and choose the updated
+   XML file.
+5. Review the **General** tab and confirm the account. The XML uses an
+   interactive logon, so that account must be logged in for the task to run.
+   Confirm the trigger is daily at **06:00** and the action's program,
+   arguments, and **Start in** directory are correct.
+6. Save the task. If a task with the same name already exists, confirm
+   replacement only if intended. Right-click the task and choose **Run** to
+   test it; check **History** and **Last Run Result** if it fails.
+
+For unattended email delivery, ensure `RECALL_SMTP_PASSWORD` is available to
+the task account as described above.
 
 ### Import using PowerShell
 

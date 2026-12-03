@@ -33,45 +33,49 @@ The script uses only the Python standard library.
 
 ## Configure email
 
-`recalls.py` loads `defaults.txt` at startup. Windows user environment
-variables override values from that file. The starter file uses
-`huxley75@anthurian.com` for the SMTP username, sender, and recipient; change
-these defaults if needed.
+Both `recalls.py` and `send_email.py` load `defaults.txt` at startup. Edit the
+existing `NAME=value` lines in that file; use one variable per line, without
+quotes. Windows environment variables override matching values in the file.
+The starter file contains the mailbox and server settings for this setup.
 
-Set the SMTP host and any SMTP password as Windows user environment variables
-for the account that will run the scheduled task. Other settings can be set
-either in `defaults.txt` or as environment variables:
+The supported variables are:
 
 | Variable | Required | Example |
 | --- | --- | --- |
-| `RECALL_SMTP_HOST` | Yes | `smtp.example.com` |
+| `RECALL_SMTP_HOST` | Yes | `mail.example.com` |
 | `RECALL_SMTP_PORT` | No | `587` (default); use `465` for implicit TLS |
 | `RECALL_EMAIL_FROM` | Yes | `fleet@example.com` |
 | `RECALL_EMAIL_TO` | Yes | `manager@example.com` or comma-separated recipients |
-| `RECALL_SMTP_USERNAME` | No | SMTP login name |
-| `RECALL_SMTP_PASSWORD` | No | SMTP password or app password |
+| `RECALL_SMTP_USERNAME` | When authentication is used | SMTP login name |
+| `RECALL_SMTP_PASSWORD` | When authentication is used | SMTP password or app password |
 
-The configured SMTP server advertises AUTH LOGIN/PLAIN. `send_email.py` prompts
-for the password when a username is configured and no password environment
-variable is set; it does not save the prompted password. For unattended
-scheduled email, set `RECALL_SMTP_PASSWORD` as a Windows user environment
-variable. Do not store the SMTP password in `defaults.txt` or the script. Use
-an account dedicated to this task and follow your organization's
-secret-storage policy; Windows environment variables are not an encrypted
-secret store.
+For example, a complete configuration has this format (replace the sample
+values with the settings from your email provider):
 
-For example, set variables in PowerShell (replace the sample values):
-
-```powershell
-[Environment]::SetEnvironmentVariable("RECALL_SMTP_HOST", "smtp.example.com", "User")
-[Environment]::SetEnvironmentVariable("RECALL_SMTP_PORT", "587", "User")
-[Environment]::SetEnvironmentVariable("RECALL_EMAIL_FROM", "fleet@example.com", "User")
-[Environment]::SetEnvironmentVariable("RECALL_EMAIL_TO", "manager@example.com", "User")
-[Environment]::SetEnvironmentVariable("RECALL_SMTP_USERNAME", "fleet@example.com", "User")
-[Environment]::SetEnvironmentVariable("RECALL_SMTP_PASSWORD", "your-app-password", "User")
+```text
+RECALL_SMTP_HOST=mail.example.com
+RECALL_SMTP_PORT=587
+RECALL_SMTP_USERNAME=fleet@example.com
+RECALL_SMTP_PASSWORD=your-smtp-password
+RECALL_EMAIL_FROM=fleet@example.com
+RECALL_EMAIL_TO=manager@example.com,operations@example.com
 ```
 
-Sign out and back in after setting user variables so Task Scheduler loads them.
+The configured SMTP server advertises AUTH LOGIN/PLAIN. Set both username and
+password for authenticated sending. `send_email.py` prompts for the password
+if it is blank; for the unattended scheduled task, put it in `defaults.txt` or
+set `RECALL_SMTP_PASSWORD` as a Windows user environment variable.
+
+`defaults.txt` contains a password in plain text. It is excluded from Git by
+`.gitignore`, but anyone with access to the Windows account or file can read
+it. Restrict its Windows file permissions, do not copy credentials into this
+README, and follow your organization's secret-storage policy. If storing a
+password in a file is not acceptable, leave it blank and use a protected
+credential store or environment-variable approach instead.
+
+The SMTP settings in the Windows environment take precedence over the same
+variables in `defaults.txt`. After changing user environment variables, sign
+out and back in so Task Scheduler loads them.
 
 ## Send an SMTP test email
 

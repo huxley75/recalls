@@ -31,6 +31,32 @@ from being emailed on consecutive runs.
 
 The script uses only the Python standard library.
 
+## Step-by-step setup and use
+
+1. **Open PowerShell in the project folder.** For this installation:
+
+   ```powershell
+   Set-Location "D:\User Files\huxle\Documents\recalls"
+   ```
+
+2. **Check Python is available.** Run `py -3 --version`. Python 3.9 or later
+   is required; no additional packages need to be installed.
+3. **Configure email.** Edit the existing `RECALL_*` entries in
+   `defaults.txt` as described in [Configure email](#configure-email). Keep
+   the password local and do not commit the file.
+4. **Test SMTP delivery.** Run `py -3 send_email.py`. This sends a test email
+   to `RECALL_EMAIL_TO`; if the password is blank, the script prompts for it.
+5. **Preview recall results.** Run `py -3 recalls.py --dry-run`. This fetches
+   recent matching notices and prints the digest without emailing or changing
+   the cache.
+6. **Run the digest.** Run `py -3 recalls.py`. With complete SMTP settings, it
+   emails the digest. If SMTP settings are incomplete, it prints the digest
+   locally and leaves the cache unchanged.
+7. **Set up daily automation** by importing
+   `Daily Automotive Recall Digest.xml` as described under
+   [Schedule daily at 06:00](#schedule-daily-at-0600). The task account must
+   have access to the project and its email settings.
+
 ## Configure email
 
 Both `recalls.py` and `send_email.py` load `defaults.txt` at startup. Edit the
@@ -116,23 +142,44 @@ the next run to retry.
 
 ## Schedule daily at 06:00
 
-In PowerShell, from this project folder, register a task for the current
-Windows user. Replace the Python executable path if needed. Run
-`py -3 -c "import sys; print(sys.executable)"` to print the interpreter path:
+The project includes `Daily Automotive Recall Digest.xml`, which configures a
+daily 06:00 task for `recalls.py`.
+
+### Import using Task Scheduler
+
+1. Make sure `defaults.txt` is configured and the project remains at the path
+   referenced by the XML file.
+2. Open Task Scheduler (`Win+R`, enter `taskschd.msc`).
+3. Select **Import Task...** from the **Actions** pane and choose
+   `Daily Automotive Recall Digest.xml` in this project folder.
+4. Review the **General** tab and confirm the task is for the intended Windows
+   account. The XML uses an interactive logon, so the account must be logged
+   in for the task to run. If using another account or computer, select the
+   correct account and verify the action's Python executable, script path, and
+   **Start in** directory.
+5. Confirm the trigger is daily at **06:00**, then save the task. If a task
+   with the same name already exists, confirm replacement only if you intend
+   to update it with these XML settings.
+6. Right-click the task and choose **Run** to test it. Check **History** and
+   **Last Run Result** if it fails.
+
+The XML includes an action and working directory for this project. If Python
+or the project is moved, update those values in the task before saving. For
+unattended email delivery, ensure `RECALL_SMTP_PASSWORD` is available to the
+task account as described above.
+
+### Import using PowerShell
+
+From this project folder, run:
 
 ```powershell
-$python = (py -3 -c "import sys; print(sys.executable)").Trim()
-$script = (Resolve-Path .\recalls.py).Path
-$action = New-ScheduledTaskAction -Execute $python -Argument "`"$script`"" -WorkingDirectory (Get-Location).Path
-$trigger = New-ScheduledTaskTrigger -Daily -At 6:00AM
-Register-ScheduledTask -TaskName "Daily Automotive Recall Digest" -Action $action -Trigger $trigger -Description "Email recent NHTSA automotive recall notices"
+$xmlPath = Join-Path (Get-Location).Path "Daily Automotive Recall Digest.xml"
+$xml = Get-Content -LiteralPath $xmlPath -Raw
+Register-ScheduledTask -TaskName "Daily Automotive Recall Digest" -Xml $xml
 ```
 
-In Task Scheduler, review the task's **General** settings and choose whether it
-should run only when the user is logged on or whether Windows should store the
-account credentials to run it while logged off. Confirm the task uses the same
-Windows account that has the email environment variables. Use **Run** in Task
-Scheduler to test it; check **History** and the **Last Run Result** if it fails.
+If the task already exists and should be replaced, add `-Force` to the
+`Register-ScheduledTask` command.
 
 To remove the task later:
 

@@ -1,20 +1,93 @@
-from contextlib import redirect_stdout
-from datetime import date
-from io import StringIO
+# SPDX-License-Identifier: GPL-3.0-only
+
 import json
 import os
+import smtplib
 import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 from contextlib import redirect_stdout
+from datetime import date
+from email.message import EmailMessage
 from io import StringIO
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+from unittest.mock import patch
 
 import recalls
 import send_email
 
 
+class FixedDate(date):
+    @classmethod
+    def today(cls):
+        return cls(2026, 1, 2)
+
+
 class RecallNoticeTests(unittest.TestCase):
+    def test_fetch_recent_notices_filters_and_follows_pagination(self):
+        pages = [
+            {
+                "results": [
+                    {
+                        "type": "Notice",
+                        "document_number": "2026-00001",
+                        "publication_date": "2026-01-02",
+                        "title": "Vehicle recall notice",
+                        "html_url": "https://www.federalregister.gov/documents/1",
+                    },
+                    {
+                        "type": "Proposed Rule",
+                        "document_number": "2026-00002",
+                        "publication_date": "2026-01-02",
+                        "title": "Vehicle recall reporting",
+                        "html_url": "https://www.federalregister.gov/documents/2",
+                    },
+                    {
+                        "type": "Notice",
+                        "document_number": "2026-00003",
+                        "publication_date": "2026-01-02",
+                        "title": "Kitchen appliance recall",
+                        "html_url": "https://www.federalregister.gov/documents/3",
+                    },
+                ],
+                "next_page_url": "https://www.federalregister.gov/api/v1/documents.json?page=2",
+            },
+            {
+                "results": [
+                    {
+                        "type": "Notice",
+                        "document_number": "2026-00004",
+                        "publication_date": "2026-01-01",
+                        "title": "Truck recall notice",
+                        "html_url": "https://www.federalregister.gov/documents/4",
+                    }
+                ]
+            },
+        ]
+        with patch("recalls.fetch_page", side_effect=pages) as fetch_page:
+            notices = recalls.fetch_recent_notices(date(2026, 1, 2))
+
+        self.assertEqual([notice["id"] for notice in notices], ["2026-00001", "2026-00004"])
+        self.assertEqual(len(fetch_page.call_args_list), 2)
+        query = parse_qs(urlparse(fetch_page.call_args_list[0].args[0]).query)
+        self.assertEqual(
+            query["conditions[agencies][]"],
+            ["national-highway-traffic-safety-administration"],
+        )
+        self.assertEqual(query["conditions[publication_date][gte]"], ["2026-01-01"])
+        self.assertEqual(query["conditions[publication_date][lte]"], ["2026-01-02"])
+
+    def test_fetch_recent_notices_rejects_external_pagination_url(self):
+        with patch(
+            "recalls.fetch_page",
+            return_value={
+                "results": [],
+                "next_page_url": "https://example.com/unsafe-page",
+            },
+        ):
+            with self.assertRaisesRegex(ValueError, "pagination URL"):
+                recalls.fetch_recent_notices(date(2026, 1, 2))
+
     def test_smtp_sender_prompts_for_password_without_sending_in_test(self):
         with patch.dict(
             os.environ,
@@ -97,6 +170,122 @@ class RecallNoticeTests(unittest.TestCase):
                 recalls.fetch_page("https://www.federalregister.gov/api/v1/documents.json"),
                 {"count": 0, "results": []},
             )
+
+    def test_cache_round_trip(self):
+        entries = [
+            {
+                "id": "2026-00001",
+                "date": "2026-01-02",
+                "title": "Vehicle recall",
+                "url": "https://www.federalregister.gov/documents/1",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = Path(directory) / "recalls.txt"
+            recalls.write_cache(entries, cache_path)
+
+            self.assertEqual(recalls.read_cache(cache_path), entries)
+
+    def test_run_emails_only_new_notices_then_updates_cache(self):
+        cached_notice = {
+            "id": "already-sent",
+            "date": "2026-01-01",
+            "title": "Previously emailed vehicle recall",
+            "url": "https://www.federalregister.gov/documents/old",
+        }
+        new_notice = {
+            "id": "new-notice",
+            "date": "2026-01-02",
+            "title": "New truck recall",
+            "url": "https://www.federalregister.gov/documents/new",
+        }
+        environment = {
+            "RECALL_SMTP_HOST": "smtp.example.com",
+            "RECALL_SMTP_USERNAME": "fleet@example.com",
+            "RECALL_SMTP_PASSWORD": "test-password",
+            "RECALL_EMAIL_FROM": "fleet@example.com",
+            "RECALL_EMAIL_TO": "manager@example.com",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch(
+            "recalls.date", FixedDate
+        ), patch("recalls.read_cache", return_value=[cached_notice]), patch(
+            "recalls.fetch_recent_notices", return_value=[cached_notice, new_notice]
+        ), patch("recalls.send_email") as send, patch(
+            "recalls.write_cache"
+        ) as write_cache, redirect_stdout(StringIO()):
+            recalls.run()
+
+        message, recipients = send.call_args.args
+        self.assertEqual(recipients, ["manager@example.com"])
+        self.assertIn("New truck recall", message.get_content())
+        self.assertNotIn("Previously emailed vehicle recall", message.get_content())
+        cached_after_send = write_cache.call_args.args[0]
+        self.assertEqual([entry["id"] for entry in cached_after_send], ["already-sent", "new-notice"])
+
+    def test_run_does_not_update_cache_when_email_fails(self):
+        new_notice = {
+            "id": "new-notice",
+            "date": "2026-01-02",
+            "title": "New truck recall",
+            "url": "https://www.federalregister.gov/documents/new",
+        }
+        environment = {
+            "RECALL_SMTP_HOST": "smtp.example.com",
+            "RECALL_SMTP_USERNAME": "fleet@example.com",
+            "RECALL_SMTP_PASSWORD": "test-password",
+            "RECALL_EMAIL_FROM": "fleet@example.com",
+            "RECALL_EMAIL_TO": "manager@example.com",
+        }
+        with patch.dict(os.environ, environment, clear=True), patch(
+            "recalls.date", FixedDate
+        ), patch("recalls.read_cache", return_value=[]), patch(
+            "recalls.fetch_recent_notices", return_value=[new_notice]
+        ), patch(
+            "recalls.send_email", side_effect=smtplib.SMTPException("delivery failed")
+        ), patch("recalls.write_cache") as write_cache:
+            with self.assertRaisesRegex(smtplib.SMTPException, "delivery failed"):
+                recalls.run()
+
+        write_cache.assert_not_called()
+
+    def test_send_email_uses_starttls_and_authentication(self):
+        message = EmailMessage()
+        message["Subject"] = "Test"
+        with patch.dict(
+            os.environ,
+            {
+                "RECALL_SMTP_HOST": "smtp.example.com",
+                "RECALL_SMTP_PORT": "587",
+                "RECALL_SMTP_USERNAME": "fleet@example.com",
+                "RECALL_SMTP_PASSWORD": "test-password",
+            },
+            clear=True,
+        ), patch("recalls.smtplib.SMTP") as smtp:
+            server = smtp.return_value.__enter__.return_value
+            recalls.send_email(message, ["manager@example.com"])
+
+        smtp.assert_called_once_with("smtp.example.com", 587, timeout=30)
+        server.starttls.assert_called_once_with()
+        server.login.assert_called_once_with("fleet@example.com", "test-password")
+        server.send_message.assert_called_once_with(message, to_addrs=["manager@example.com"])
+
+    def test_send_email_uses_ssl_on_port_465(self):
+        message = EmailMessage()
+        message["Subject"] = "Test"
+        with patch.dict(
+            os.environ,
+            {
+                "RECALL_SMTP_HOST": "smtp.example.com",
+                "RECALL_SMTP_PORT": "465",
+            },
+            clear=True,
+        ), patch("recalls.smtplib.SMTP_SSL") as smtp_ssl:
+            server = smtp_ssl.return_value.__enter__.return_value
+            recalls.send_email(message, ["manager@example.com"])
+
+        smtp_ssl.assert_called_once_with("smtp.example.com", 465, timeout=30)
+        server.starttls.assert_not_called()
+        server.send_message.assert_called_once_with(message, to_addrs=["manager@example.com"])
 
     def test_only_automotive_recall_notices_match(self):
         self.assertTrue(

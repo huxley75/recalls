@@ -5,6 +5,10 @@ the National Highway Traffic Safety Administration (NHTSA), filters for
 automotive recall-related notices, and emails a daily digest. It keeps sent
 notice IDs for the latest seven calendar days in '_cache/recalls.txt'
 
+## License
+
+This project is licensed under GNU GPL version 3 only. See [license.txt](license.txt).
+
 ## Important coverage note
 
 The Federal Register is an official source, but it is **not a complete feed of
@@ -140,6 +144,19 @@ cache. Then run the script without `--dry-run` to send a real test email:
 ```powershell
 py -3 recalls.py
 ```
+
+## Run the automated test suite
+
+From the project folder, run:
+
+```powershell
+py -3 -m unittest -v
+```
+
+The suite covers recall filtering and pagination, cache retention and
+deduplication, SMTP configuration and sending behavior, and fallback output.
+Network requests and email delivery are mocked, so the tests do not contact
+the Federal Register or send email.
 
 If the SMTP host, sender, recipient, or required authentication settings are
 missing, a normal local run prints the digest to the console instead. It does

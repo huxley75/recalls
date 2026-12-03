@@ -1,0 +1,4 @@
+RECALL_SMTP_USERNAME=huxley75@anthurian.com
+RECALL_EMAIL_FROM=huxley75@anthurian.com
+RECALL_EMAIL_TO=huxley75@anthurian.com
+RECALL_SMTP_PORT=587

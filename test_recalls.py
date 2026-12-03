@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import unittest
 from datetime import date
 from unittest.mock import patch
@@ -8,6 +9,21 @@ import recalls
 
 
 class RecallNoticeTests(unittest.TestCase):
+    def test_defaults_load_and_environment_values_take_precedence(self):
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as defaults_file:
+            defaults_file.write("RECALL_EMAIL_TO=default@example.com\n")
+            defaults_file.write("RECALL_EMAIL_FROM=default@example.com\n")
+            path = recalls.Path(defaults_file.name)
+
+        try:
+            with patch.dict(os.environ, {"RECALL_EMAIL_TO": "override@example.com"}, clear=False):
+                os.environ.pop("RECALL_EMAIL_FROM", None)
+                recalls.load_defaults(path)
+                self.assertEqual(os.environ["RECALL_EMAIL_TO"], "override@example.com")
+                self.assertEqual(os.environ["RECALL_EMAIL_FROM"], "default@example.com")
+        finally:
+            path.unlink()
+
     def test_digest_lists_each_recall_title_and_link_on_one_line(self):
         notice = {
             "id": "2026-12345",

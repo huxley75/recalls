@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parent
+DEFAULTS_PATH = ROOT / "defaults.txt"
 CACHE_PATH = ROOT / "_cache" / "recalls.txt"
 API_URL = "https://www.federalregister.gov/api/v1/documents.json"
 API_HOST = "www.federalregister.gov"
@@ -22,6 +23,27 @@ AUTOMOTIVE_TERMS = re.compile(
     r"\b(vehicle|vehicles|motor vehicle|automobile|automotive|car|cars|truck|trucks|tire|tires)\b",
     re.IGNORECASE,
 )
+
+
+def load_defaults(path=DEFAULTS_PATH):
+    try:
+        with path.open("r", encoding="utf-8") as defaults_file:
+            lines = defaults_file.readlines()
+    except FileNotFoundError:
+        return
+
+    for line_number, line in enumerate(lines, start=1):
+        value = line.strip()
+        if not value or value.startswith("#"):
+            continue
+        if "=" not in value:
+            raise ValueError("%s:%d: expected NAME=value" % (path, line_number))
+
+        name, default = value.split("=", 1)
+        name = name.strip()
+        if not re.fullmatch(r"RECALL_[A-Z0-9_]+", name):
+            raise ValueError("%s:%d: invalid recall setting name" % (path, line_number))
+        os.environ.setdefault(name, default.strip())
 
 
 def is_automotive_recall_notice(document):
@@ -239,6 +261,7 @@ def main():
     )
     arguments = parser.parse_args()
     try:
+        load_defaults()
         run(dry_run=arguments.dry_run)
     except (KeyError, OSError, URLError, ValueError, RuntimeError, smtplib.SMTPException) as error:
         print("Recall digest failed: %s" % error, file=sys.stderr)

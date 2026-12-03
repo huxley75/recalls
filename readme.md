@@ -33,8 +33,14 @@ The script uses only the Python standard library.
 
 ## Configure email
 
-Set these Windows user environment variables for the account that will run the
-scheduled task:
+`recalls.py` loads `defaults.txt` at startup. Windows user environment
+variables override values from that file. The starter file uses
+`huxley75@anthurian.com` for the SMTP username, sender, and recipient; change
+these defaults if needed.
+
+Set the SMTP host and any SMTP password as Windows user environment variables
+for the account that will run the scheduled task. Other settings can be set
+either in `defaults.txt` or as environment variables:
 
 | Variable | Required | Example |
 | --- | --- | --- |
@@ -46,9 +52,9 @@ scheduled task:
 | `RECALL_SMTP_PASSWORD` | No | SMTP password or app password |
 
 If SMTP authentication is used, set both username and password. Do not put
-credentials in the script or commit them to source control. Use an account
-dedicated to this task and follow your organization's secret-storage policy;
-Windows environment variables are not an encrypted secret store.
+the SMTP password in `defaults.txt` or the script. Use an account dedicated to
+this task and follow your organization's secret-storage policy; Windows
+environment variables are not an encrypted secret store.
 
 For example, set variables in PowerShell (replace the sample values):
 

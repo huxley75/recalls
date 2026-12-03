@@ -1,0 +1,250 @@
+import argparse
+import json
+import os
+import re
+import smtplib
+import sys
+import tempfile
+from datetime import date, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+from urllib.error import URLError
+from urllib.parse import urlencode, urlparse
+from urllib.request import Request, urlopen
+
+
+ROOT = Path(__file__).resolve().parent
+CACHE_PATH = ROOT / "_cache" / "recalls.txt"
+API_URL = "https://www.federalregister.gov/api/v1/documents.json"
+API_HOST = "www.federalregister.gov"
+USER_AGENT = "FleetRecallDigest/1.0"
+AUTOMOTIVE_TERMS = re.compile(
+    r"\b(vehicle|vehicles|motor vehicle|automobile|automotive|car|cars|truck|trucks|tire|tires)\b",
+    re.IGNORECASE,
+)
+
+
+def is_automotive_recall_notice(document):
+    if document.get("type") != "Notice":
+        return False
+
+    text = " ".join(
+        str(document.get(field, ""))
+        for field in ("title", "abstract")
+    )
+    return "recall" in text.lower() and AUTOMOTIVE_TERMS.search(text) is not None
+
+
+def fetch_page(url):
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    with urlopen(request, timeout=30) as response:
+        if response.status != 200:
+            raise RuntimeError("Federal Register API returned HTTP %s" % response.status)
+        payload = json.loads(response.read().decode("utf-8"))
+    if isinstance(payload, dict) and payload.get("count") == 0 and "results" not in payload:
+        payload["results"] = []
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Federal Register API returned an unexpected response")
+    return payload
+
+
+def fetch_recent_notices(today):
+    start_date = today - timedelta(days=1)
+    query = urlencode(
+        [
+            ("conditions[agencies][]", "national-highway-traffic-safety-administration"),
+            ("conditions[term]", "recall"),
+            ("conditions[publication_date][gte]", start_date.isoformat()),
+            ("conditions[publication_date][lte]", today.isoformat()),
+            ("per_page", "1000"),
+            ("order", "newest"),
+        ]
+    )
+    url = API_URL + "?" + query
+    notices = []
+
+    while url:
+        parsed_url = urlparse(url)
+        if parsed_url.scheme != "https" or parsed_url.hostname != API_HOST:
+            raise ValueError("Federal Register API returned an unexpected pagination URL")
+
+        payload = fetch_page(url)
+        for document in payload["results"]:
+            if is_automotive_recall_notice(document):
+                notice_id = document.get("document_number")
+                title = document.get("title")
+                link = document.get("html_url")
+                published = document.get("publication_date")
+                if all(isinstance(value, str) and value for value in (notice_id, title, link, published)):
+                    notices.append(
+                        {
+                            "id": notice_id,
+                            "date": published,
+                            "title": title,
+                            "url": link,
+                        }
+                    )
+
+        next_url = payload.get("next_page_url")
+        if next_url:
+            next_parsed = urlparse(next_url)
+            if next_parsed.scheme != "https" or next_parsed.hostname != API_HOST:
+                raise ValueError("Federal Register API returned an unexpected pagination URL")
+            url = next_url
+        else:
+            url = ""
+
+    return notices
+
+
+def read_cache(path=CACHE_PATH):
+    try:
+        with path.open("r", encoding="utf-8") as cache_file:
+            cached = json.load(cache_file)
+    except FileNotFoundError:
+        return []
+
+    if not isinstance(cached, list):
+        raise ValueError("Recall cache must contain a JSON list")
+    for item in cached:
+        if not isinstance(item, dict) or not all(
+            isinstance(item.get(key), str) for key in ("id", "date", "title", "url")
+        ):
+            raise ValueError("Recall cache contains an invalid entry")
+    return cached
+
+
+def keep_last_week(entries, today):
+    cutoff = today - timedelta(days=6)
+    retained = {}
+    for entry in entries:
+        try:
+            published = date.fromisoformat(entry["date"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if cutoff <= published <= today:
+            retained[entry["id"]] = entry
+    return sorted(retained.values(), key=lambda item: (item["date"], item["id"]))
+
+
+def write_cache(entries, path=CACHE_PATH):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=str(path.parent),
+            delete=False,
+            newline="\n",
+        ) as temporary_file:
+            json.dump(entries, temporary_file, ensure_ascii=False, indent=2)
+            temporary_file.write("\n")
+            temporary_path = temporary_file.name
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
+
+def create_message(new_notices, today, start_date):
+    message = EmailMessage()
+    message["Subject"] = "Daily U.S. Automotive Recall Digest - %s" % today.isoformat()
+    message["From"] = os.environ["RECALL_EMAIL_FROM"]
+    recipients = [
+        address.strip()
+        for address in os.environ["RECALL_EMAIL_TO"].split(",")
+        if address.strip()
+    ]
+    if not recipients:
+        raise ValueError("RECALL_EMAIL_TO must contain at least one recipient")
+    message["To"] = ", ".join(recipients)
+
+    lines = [
+        "Daily U.S. Automotive Recall Notice Digest",
+        "Publication dates checked: %s through %s" % (start_date.isoformat(), today.isoformat()),
+        "",
+    ]
+    if new_notices:
+        lines.append("%d new notice(s):" % len(new_notices))
+        lines.append("")
+        for notice in new_notices:
+            lines.append("- %s (%s): %s" % (notice["title"], notice["date"], notice["url"]))
+    else:
+        lines.append("No new matching automotive recall notices were published in this window.")
+    lines.extend(
+        [
+            "",
+            "Source: U.S. Federal Register, National Highway Traffic Safety Administration.",
+        ]
+    )
+    message.set_content("\n".join(lines))
+    return message, recipients
+
+
+def send_email(message, recipients):
+    host = os.environ["RECALL_SMTP_HOST"]
+    port = int(os.environ.get("RECALL_SMTP_PORT", "587"))
+    username = os.environ.get("RECALL_SMTP_USERNAME")
+    password = os.environ.get("RECALL_SMTP_PASSWORD")
+    if bool(username) != bool(password):
+        raise ValueError("Set both RECALL_SMTP_USERNAME and RECALL_SMTP_PASSWORD, or neither")
+
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=30) as server:
+            if username:
+                server.login(username, password)
+            server.send_message(message, to_addrs=recipients)
+    else:
+        with smtplib.SMTP(host, port, timeout=30) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            if username:
+                server.login(username, password)
+            server.send_message(message, to_addrs=recipients)
+
+
+def run(dry_run=False):
+    today = date.today()
+    start_date = today - timedelta(days=1)
+    cached = read_cache()
+    retained_cache = keep_last_week(cached, today)
+    known_ids = {item["id"] for item in retained_cache}
+
+    recent_notices = fetch_recent_notices(today)
+    recent_notices = keep_last_week(recent_notices, today)
+    new_notices = sorted(
+        (notice for notice in recent_notices if notice["id"] not in known_ids),
+        key=lambda item: (item["date"], item["title"].casefold()),
+    )
+    message, recipients = create_message(new_notices, today, start_date)
+
+    if dry_run:
+        print(message.get_content(), end="")
+        return
+
+    send_email(message, recipients)
+    updated_cache = keep_last_week(retained_cache + recent_notices, today)
+    write_cache(updated_cache)
+    print("Sent daily recall digest to %d recipient(s)." % len(recipients))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Email a daily digest of recent U.S. automotive recall notices.")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Fetch and print the digest without sending email or changing the cache.",
+    )
+    arguments = parser.parse_args()
+    try:
+        run(dry_run=arguments.dry_run)
+    except (KeyError, OSError, URLError, ValueError, RuntimeError, smtplib.SMTPException) as error:
+        print("Recall digest failed: %s" % error, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

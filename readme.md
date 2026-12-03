@@ -149,6 +149,11 @@ daily 06:00 task for `recalls.py`.
 
 1. Make sure `defaults.txt` is configured and the project remains at the path
    referenced by the XML file.
+
+    <Command>[PATH TO PYTHON]</Command>
+    <Arguments>[PATH TO RECALLS.PY]</Arguments>
+    <WorkingDirectory>[PATH TO RECALLS DIRECTORY]</WorkingDirectory>
+
 2. Open Task Scheduler (`Win+R`, enter `taskschd.msc`).
 3. Select **Import Task...** from the **Actions** pane and choose
    `Daily Automotive Recall Digest.xml` in this project folder.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 import argparse
+import calendar
 import json
 import os
 import re
@@ -9,9 +10,10 @@ import sys
 import tempfile
 from datetime import date, timedelta
 from email.message import EmailMessage
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import URLError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
 
 
@@ -24,6 +26,23 @@ USER_AGENT = "FleetRecallDigest/1.0"
 AUTOMOTIVE_TERMS = re.compile(
     r"\b(vehicle|vehicles|motor vehicle|automobile|automotive|car|cars|truck|trucks|tire|tires)\b",
     re.IGNORECASE,
+)
+RECALL_SOURCE_URLS = (
+    "https://www.nhtsa.gov/recalls",
+    "https://www.ford.com/support/recalls/",
+    "https://experience.gm.com/ownercenter/recalls",
+    "https://www.mopar.com/en-us/my-vehicle/recalls.html",
+    "https://www.toyota.com/recall/",
+    "https://owners.honda.com/service-maintenance/recalls",
+    "https://owners.hyundaiusa.com/us/en/recalls",
+    "https://www.kia.com/us/en/recall",
+    "https://www.nissanusa.com/recalls-vin.html",
+    "https://www.subaru.com/vehicle-recall",
+)
+MANUFACTURER_URLS = RECALL_SOURCE_URLS
+SERVICE_BULLETIN_URLS = (
+    "https://www.nhtsa.gov/vehicle",
+    "https://static.nhtsa.gov/odi/tsbs/",
 )
 
 
@@ -121,6 +140,132 @@ def fetch_recent_notices(today):
     return notices
 
 
+class _SourceLinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+        self._href = None
+        self._text = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            attributes = dict(attrs)
+            self._href = attributes.get("href")
+            self._text = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._href is not None:
+            title = re.sub(r"\s+", " ", " ".join(self._text)).strip()
+            self.links.append((title, self._href))
+            self._href = None
+            self._text = []
+
+
+def _extract_entry_date(text, today):
+    iso_match = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", text)
+    if iso_match:
+        try:
+            return date.fromisoformat(iso_match.group(1)).isoformat()
+        except ValueError:
+            pass
+
+    month_match = re.search(
+        r"\b(January|February|March|April|May|June|July|August|September|October|November|December)"
+        r"\s+(\d{1,2}),?\s+(20\d{2})\b",
+        text,
+        re.IGNORECASE,
+    )
+    if month_match:
+        try:
+            return date(
+                int(month_match.group(3)),
+                list(calendar.month_name).index(month_match.group(1).title()),
+                int(month_match.group(2)),
+            ).isoformat()
+        except (ValueError, AttributeError):
+            pass
+    return today.isoformat()
+
+
+def fetch_html(url):
+    request = Request(url, headers={"User-Agent": USER_AGENT})
+    with urlopen(request, timeout=30) as response:
+        if response.status != 200:
+            raise RuntimeError("Source returned HTTP %s: %s" % (response.status, url))
+        return response.read().decode("utf-8", errors="replace")
+
+
+def parse_source_entries(html, source_url, today, entry_type):
+    parser = _SourceLinkParser()
+    parser.feed(html)
+    entries = []
+    seen = set()
+
+    for title, href in parser.links:
+        normalized_title = re.sub(r"\s+", " ", title).strip()
+        searchable = normalized_title.lower()
+        if entry_type == "service bulletin":
+            matches = any(
+                term in searchable
+                for term in ("service bulletin", "technical service bulletin", "tsb", "field action")
+            )
+        else:
+            matches = "recall" in searchable or "campaign" in searchable
+        if not matches or not href:
+            continue
+
+        link = urljoin(source_url, href)
+        if urlparse(link).scheme not in ("http", "https"):
+            continue
+        entry_id = "source:%s:%s" % (entry_type, link)
+        if entry_id in seen:
+            continue
+        seen.add(entry_id)
+        entries.append(
+            {
+                "id": entry_id,
+                "date": _extract_entry_date(normalized_title, today),
+                "title": "[%s] %s" % (entry_type.title(), normalized_title),
+                "url": link,
+            }
+        )
+    return entries
+
+
+def split_source_urls(value):
+    if not value:
+        return []
+    return [
+        url.strip()
+        for url in re.split(r"[,;\r\n]+", value)
+        if url.strip()
+    ]
+
+
+def fetch_manufacturer_entries(today):
+    urls = split_source_urls(os.environ.get("RECALL_MANUFACTURER_URLS"))
+    entries = []
+    for url in urls:
+        if urlparse(url).scheme not in ("https", "http"):
+            raise ValueError("Manufacturer source URL must use HTTP or HTTPS")
+        entries.extend(parse_source_entries(fetch_html(url), url, today, "recall"))
+    return entries
+
+
+def fetch_service_bulletin_entries(today):
+    urls = split_source_urls(os.environ.get("RECALL_SERVICE_BULLETIN_URLS"))
+    entries = []
+    for url in urls:
+        if urlparse(url).scheme not in ("https", "http"):
+            raise ValueError("Service bulletin source URL must use HTTP or HTTPS")
+        entries.extend(parse_source_entries(fetch_html(url), url, today, "service bulletin"))
+    return entries
+
+
 def read_cache(path=CACHE_PATH):
     try:
         with path.open("r", encoding="utf-8") as cache_file:
@@ -200,7 +345,8 @@ def create_message(new_notices, today, start_date):
     lines.extend(
         [
             "",
-            "Source: U.S. Federal Register, National Highway Traffic Safety Administration.",
+            "Sources: U.S. Federal Register/NHTSA, configured manufacturer recall pages,",
+            "and configured manufacturer/NHTSA service-bulletin pages.",
         ]
     )
     message.set_content("\n".join(lines))
@@ -250,6 +396,8 @@ def run(dry_run=False):
     known_ids = {item["id"] for item in retained_cache}
 
     recent_notices = fetch_recent_notices(today)
+    recent_notices += fetch_manufacturer_entries(today)
+    recent_notices += fetch_service_bulletin_entries(today)
     recent_notices = keep_last_week(recent_notices, today)
     new_notices = sorted(
         (notice for notice in recent_notices if notice["id"] not in known_ids),

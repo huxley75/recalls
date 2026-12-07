@@ -316,6 +316,34 @@ class RecallNoticeTests(unittest.TestCase):
             )
         )
 
+    def test_parse_manufacturer_and_service_bulletin_links(self):
+        html = """
+        <html><body>
+          <a href="/recalls/123">Vehicle Recall Campaign 123</a>
+          <a href="/bulletins/456">Technical Service Bulletin 456</a>
+          <a href="/about">About the manufacturer</a>
+        </body></html>
+        """
+
+        recall_entries = recalls.parse_source_entries(
+            html,
+            "https://example.com/recalls",
+            date(2026, 12, 3),
+            "recall",
+        )
+        bulletin_entries = recalls.parse_source_entries(
+            html,
+            "https://example.com/recalls",
+            date(2026, 12, 3),
+            "service bulletin",
+        )
+
+        self.assertEqual(len(recall_entries), 1)
+        self.assertEqual(recall_entries[0]["title"], "[Recall] Vehicle Recall Campaign 123")
+        self.assertEqual(recall_entries[0]["url"], "https://example.com/recalls/123")
+        self.assertEqual(len(bulletin_entries), 1)
+        self.assertIn("Technical Service Bulletin", bulletin_entries[0]["title"])
+
     def test_cache_keeps_only_last_seven_days_and_deduplicates(self):
         entries = [
             {"id": "old", "date": "2026-11-26", "title": "Old", "url": "https://example.com/old"},

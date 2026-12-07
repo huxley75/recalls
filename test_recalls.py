@@ -10,6 +10,7 @@ from datetime import date
 from email.message import EmailMessage
 from io import StringIO
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -150,7 +151,17 @@ class RecallNoticeTests(unittest.TestCase):
             message, recipients = recalls.create_message([notice], date(2026, 12, 3), date(2026, 12, 2))
 
         self.assertEqual(recipients, ["manager@example.com"])
-        self.assertIn("- Example vehicle recall (2026-12-03): https://www.federalregister.gov/documents/example", message.get_content())
+        plain_part = message.get_body(preferencelist=("plain",))
+        self.assertIn("- Example vehicle recall (2026-12-03): https://www.federalregister.gov/documents/example", plain_part.get_content())
+        html_part = message.get_body(preferencelist=("html",))
+        self.assertIsNotNone(html_part)
+        self.assertIn("Daily Fleet Safety &amp; Service Report", html_part.get_content())
+        self.assertIn("New recalls", html_part.get_content())
+        self.assertIn("Example vehicle recall", html_part.get_content())
+        self.assertIn("href=\"https://www.federalregister.gov/documents/example\"", html_part.get_content())
+        self.assertIn("View specific recall source", html_part.get_content())
+        self.assertIn("General sources:", html_part.get_content())
+        self.assertIn("style=\"padding:12px 20px;border-top:1px solid #e1e5ea;font-size:11px", html_part.get_content())
 
     def test_empty_federal_register_response_is_valid(self):
         class Response:
@@ -217,8 +228,9 @@ class RecallNoticeTests(unittest.TestCase):
 
         message, recipients = send.call_args.args
         self.assertEqual(recipients, ["manager@example.com"])
-        self.assertIn("New truck recall", message.get_content())
-        self.assertNotIn("Previously emailed vehicle recall", message.get_content())
+        plain_part = message.get_body(preferencelist=("plain",))
+        self.assertIn("New truck recall", plain_part.get_content())
+        self.assertNotIn("Previously emailed vehicle recall", plain_part.get_content())
         cached_after_send = write_cache.call_args.args[0]
         self.assertEqual([entry["id"] for entry in cached_after_send], ["already-sent", "new-notice"])
 
@@ -343,6 +355,20 @@ class RecallNoticeTests(unittest.TestCase):
         self.assertEqual(recall_entries[0]["url"], "https://example.com/recalls/123")
         self.assertEqual(len(bulletin_entries), 1)
         self.assertIn("Technical Service Bulletin", bulletin_entries[0]["title"])
+
+    def test_manufacturer_source_failure_is_skipped(self):
+        with patch.dict(
+            os.environ,
+            {"RECALL_MANUFACTURER_URLS": "https://blocked.example.com/recalls"},
+            clear=True,
+        ), patch(
+            "recalls.fetch_html",
+            side_effect=URLError("source unavailable"),
+        ):
+            self.assertEqual(
+                recalls.fetch_manufacturer_entries(date(2026, 12, 3)),
+                [],
+            )
 
     def test_cache_keeps_only_last_seven_days_and_deduplicates(self):
         entries = [

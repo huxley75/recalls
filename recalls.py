@@ -2,6 +2,7 @@
 
 import argparse
 import calendar
+import html as html_lib
 import json
 import os
 import re
@@ -252,7 +253,10 @@ def fetch_manufacturer_entries(today):
     for url in urls:
         if urlparse(url).scheme not in ("https", "http"):
             raise ValueError("Manufacturer source URL must use HTTP or HTTPS")
-        entries.extend(parse_source_entries(fetch_html(url), url, today, "recall"))
+        try:
+            entries.extend(parse_source_entries(fetch_html(url), url, today, "recall"))
+        except (OSError, URLError, RuntimeError) as error:
+            print("Skipping manufacturer source %s: %s" % (url, error), file=sys.stderr)
     return entries
 
 
@@ -262,7 +266,10 @@ def fetch_service_bulletin_entries(today):
     for url in urls:
         if urlparse(url).scheme not in ("https", "http"):
             raise ValueError("Service bulletin source URL must use HTTP or HTTPS")
-        entries.extend(parse_source_entries(fetch_html(url), url, today, "service bulletin"))
+        try:
+            entries.extend(parse_source_entries(fetch_html(url), url, today, "service bulletin"))
+        except (OSError, URLError, RuntimeError) as error:
+            print("Skipping service-bulletin source %s: %s" % (url, error), file=sys.stderr)
     return entries
 
 
@@ -318,7 +325,7 @@ def write_cache(entries, path=CACHE_PATH):
 
 def create_message(new_notices, today, start_date):
     message = EmailMessage()
-    message["Subject"] = "Daily U.S. Automotive Recall Digest - %s" % today.isoformat()
+    message["Subject"] = "Daily Fleet Safety & Service Report - %s" % today.isoformat()
     sender = os.environ.get("RECALL_EMAIL_FROM")
     if sender:
         message["From"] = sender
@@ -330,13 +337,25 @@ def create_message(new_notices, today, start_date):
     if recipients:
         message["To"] = ", ".join(recipients)
 
+    recall_entries = [
+        notice for notice in new_notices
+        if "[service bulletin]" not in notice["title"].lower()
+    ]
+    bulletin_entries = [
+        notice for notice in new_notices
+        if "[service bulletin]" in notice["title"].lower()
+    ]
+
     lines = [
-        "Daily U.S. Automotive Recall Notice Digest",
+        "Daily Fleet Safety & Service Report",
+        "%s - Automated daily digest" % (
+            today.strftime("%A, %B") + " " + str(today.day)
+        ),
         "Publication dates checked: %s through %s" % (start_date.isoformat(), today.isoformat()),
         "",
     ]
     if new_notices:
-        lines.append("%d new notice(s):" % len(new_notices))
+        lines.append("%d new item(s):" % len(new_notices))
         lines.append("")
         for notice in new_notices:
             lines.append("- %s (%s): %s" % (notice["title"], notice["date"], notice["url"]))
@@ -345,11 +364,149 @@ def create_message(new_notices, today, start_date):
     lines.extend(
         [
             "",
-            "Sources: U.S. Federal Register/NHTSA, configured manufacturer recall pages,",
-            "and configured manufacturer/NHTSA service-bulletin pages.",
+            "General sources:",
+            "- U.S. Federal Register/NHTSA: https://www.federalregister.gov/",
+            "- NHTSA Recalls: https://www.nhtsa.gov/recalls",
+            "- NHTSA Vehicle/ODI: https://www.nhtsa.gov/vehicle",
         ]
     )
     message.set_content("\n".join(lines))
+
+    html_cards = []
+    for notice in recall_entries:
+        title = re.sub(r"^\[Recall\]\s*", "", notice["title"], flags=re.IGNORECASE)
+        html_cards.append(
+            """
+            <tr><td style="border:1px solid #dfe3e8;border-radius:8px;padding:18px 16px 16px;">
+              <div style="margin-bottom:10px;">
+                <span style="background:#fff0ef;color:#d94a3a;border-radius:14px;padding:5px 10px;font-size:13px;">Safety recall</span>
+              </div>
+              <div style="font-size:16px;font-weight:700;color:#20262d;">
+                <a href="%s" style="color:#20262d;text-decoration:none;">%s</a>
+              </div>
+              <div style="margin-top:12px;font-size:14px;line-height:1.5;color:#3c4650;">
+                Review the current recall and affected vehicle information.
+              </div>
+              <div style="margin-top:12px;font-size:12px;color:#66727d;">Publication date: %s</div>
+              <div style="margin-top:6px;font-size:12px;"><a href="%s" style="color:#1a73a8;">View specific recall source</a></div>
+            </td></tr>
+            """
+            % (
+                html_lib.escape(notice["url"], quote=True),
+                html_lib.escape(title),
+                html_lib.escape(notice["date"]),
+                html_lib.escape(notice["url"], quote=True),
+            )
+        )
+
+    for notice in bulletin_entries:
+        title = re.sub(r"^\[Service Bulletin\]\s*", "", notice["title"], flags=re.IGNORECASE)
+        html_cards.append(
+            """
+            <tr><td style="border:1px solid #dfe3e8;border-radius:8px;padding:18px 16px 16px;">
+              <div style="margin-bottom:10px;">
+                <span style="background:#fff0ef;color:#d94a3a;border-radius:14px;padding:5px 10px;font-size:13px;">Service bulletin</span>
+              </div>
+              <div style="font-size:16px;font-weight:700;color:#20262d;">
+                <a href="%s" style="color:#20262d;text-decoration:none;">%s</a>
+              </div>
+              <div style="margin-top:12px;font-size:14px;line-height:1.5;color:#3c4650;">
+                Updated diagnostic and repair procedure for an identified vehicle issue.
+              </div>
+              <div style="margin-top:12px;font-size:12px;color:#66727d;">Publication date: %s</div>
+              <div style="margin-top:6px;font-size:12px;"><a href="%s" style="color:#1a73a8;">View specific bulletin source</a></div>
+            </td></tr>
+            """
+            % (
+                html_lib.escape(notice["url"], quote=True),
+                html_lib.escape(title),
+                html_lib.escape(notice["date"]),
+                html_lib.escape(notice["url"], quote=True),
+            )
+        )
+
+    if not html_cards:
+        html_cards.append(
+            """
+            <tr><td style="border:1px solid #dfe3e8;border-radius:8px;padding:18px 16px;">
+              <div style="font-size:14px;color:#66727d;">No new matching recalls or service bulletins were published in this window.</div>
+            </td></tr>
+            """
+        )
+
+    generic_source_urls = [
+        "https://www.federalregister.gov/",
+        "https://www.nhtsa.gov/recalls",
+        "https://www.nhtsa.gov/vehicle",
+    ]
+    generic_source_urls.extend(split_source_urls(os.environ.get("RECALL_MANUFACTURER_URLS")))
+    generic_source_urls.extend(split_source_urls(os.environ.get("RECALL_SERVICE_BULLETIN_URLS")))
+
+    footer_links = []
+    seen_footer_urls = set()
+    for source_url in generic_source_urls:
+        if source_url in seen_footer_urls:
+            continue
+        seen_footer_urls.add(source_url)
+        parsed_source = urlparse(source_url)
+        label = parsed_source.netloc or source_url
+        footer_links.append(
+            '<a href="%s" style="color:#66727d;text-decoration:underline;">%s</a>'
+            % (html_lib.escape(source_url, quote=True), html_lib.escape(label))
+        )
+    footer_html = " &nbsp;&middot;&nbsp; ".join(footer_links)
+
+    html = """\
+<!doctype html>
+<html>
+  <body style="margin:0;padding:24px;background:#f2f4f7;font-family:Arial,'Segoe UI',sans-serif;color:#20262d;">
+    <table role="presentation" width="100%%" cellspacing="0" cellpadding="0" style="max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #e1e5ea;border-radius:8px;">
+      <tr><td style="padding:18px 20px 14px;border-bottom:1px solid #e1e5ea;">
+        <table role="presentation" width="100%%" cellspacing="0" cellpadding="0">
+          <tr>
+            <td>
+              <div style="font-size:20px;font-weight:700;">Daily Fleet Safety &amp; Service Report</div>
+              <div style="margin-top:6px;font-size:13px;color:#66727d;">%s &middot; Automated daily digest</div>
+            </td>
+            <td align="right" valign="top"><span style="display:inline-block;background:#edf4ff;color:#1a73a8;border-radius:14px;padding:6px 12px;font-size:12px;">Daily digest</span></td>
+          </tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:16px 20px 18px;">
+        <table role="presentation" width="100%%" cellspacing="10" cellpadding="0" style="table-layout:fixed;">
+          <tr>
+            <td width="33%%" style="background:#fafbfc;border:1px solid #edf0f3;border-radius:8px;padding:18px 12px;">
+              <div style="font-size:24px;font-weight:700;color:#d94a3a;">%d</div><div style="margin-top:16px;font-size:13px;">New recalls</div>
+            </td>
+            <td width="33%%" style="background:#fafbfc;border:1px solid #edf0f3;border-radius:8px;padding:18px 12px;">
+              <div style="font-size:24px;font-weight:700;">%d</div><div style="margin-top:16px;font-size:13px;">New service notices</div>
+            </td>
+            <td width="33%%" style="background:#fafbfc;border:1px solid #edf0f3;border-radius:8px;padding:18px 12px;">
+              <div style="font-size:24px;font-weight:700;">%d</div><div style="margin-top:16px;font-size:13px;">Fleet matches</div>
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:0 20px 20px;">
+        <table role="presentation" width="100%%" cellspacing="0" cellpadding="0">
+          %s
+        </table>
+      </td></tr>
+      <tr><td style="padding:12px 20px;border-top:1px solid #e1e5ea;font-size:11px;line-height:1.6;color:#66727d;">
+        General sources: %s
+      </td></tr>
+    </table>
+  </body>
+</html>
+""" % (
+        html_lib.escape(today.strftime("%A, %B") + " " + str(today.day)),
+        len(recall_entries),
+        len(bulletin_entries),
+        len(new_notices),
+        "".join(html_cards),
+        footer_html,
+    )
+    message.add_alternative(html, subtype="html")
     return message, recipients
 
 
@@ -404,14 +561,16 @@ def run(dry_run=False):
         key=lambda item: (item["date"], item["title"].casefold()),
     )
     message, recipients = create_message(new_notices, today, start_date)
+    plain_part = message.get_body(preferencelist=("plain",))
+    plain_text = plain_part.get_content() if plain_part else message.get_content()
 
     if dry_run:
-        print(message.get_content(), end="")
+        print(plain_text, end="")
         return
 
     if not smtp_is_configured():
         print("SMTP is not fully configured; displaying the digest locally instead of emailing it.")
-        print(message.get_content(), end="")
+        print(plain_text, end="")
         return
 
     send_email(message, recipients)

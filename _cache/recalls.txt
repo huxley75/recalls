@@ -1,1 +1,44 @@
-[]
+[
+  {
+    "id": "source:recall:http://www.infinitiusa.com/recalls-vin/",
+    "date": "2026-12-07",
+    "title": "[Recall] http://www.infinitiusa.com/recalls-vin/",
+    "url": "http://www.infinitiusa.com/recalls-vin/"
+  },
+  {
+    "id": "source:recall:http://www.nissanusa.com/recalls-vin/",
+    "date": "2026-12-07",
+    "title": "[Recall] http://www.nissanusa.com/recalls-vin/",
+    "url": "http://www.nissanusa.com/recalls-vin/"
+  },
+  {
+    "id": "source:recall:https://www-odi.nhtsa.dot.gov/owners/SearchSafetyIssues",
+    "date": "2026-12-07",
+    "title": "[Recall] NHTSA (U.S. Safety Recalls)",
+    "url": "https://www-odi.nhtsa.dot.gov/owners/SearchSafetyIssues"
+  },
+  {
+    "id": "source:recall:https://www.nhtsa.gov/vehicle-manufacturers/foreign-recalls-and-campaigns",
+    "date": "2026-12-07",
+    "title": "[Recall] NHTSA (Foreign Safety Recalls)",
+    "url": "https://www.nhtsa.gov/vehicle-manufacturers/foreign-recalls-and-campaigns"
+  },
+  {
+    "id": "source:recall:https://www.nissanusa.com/owners/recalls-vin.html",
+    "date": "2026-12-07",
+    "title": "[Recall] Recalls & Service Info",
+    "url": "https://www.nissanusa.com/owners/recalls-vin.html"
+  },
+  {
+    "id": "source:recall:https://www.nissanusa.com/recalls-vin",
+    "date": "2026-12-07",
+    "title": "[Recall] RECALL INFORMATION",
+    "url": "https://www.nissanusa.com/recalls-vin"
+  },
+  {
+    "id": "source:recall:https://www.toyota.com/recall/",
+    "date": "2026-12-07",
+    "title": "[Recall] Safety Recalls & Service Campaigns",
+    "url": "https://www.toyota.com/recall/"
+  }
+]

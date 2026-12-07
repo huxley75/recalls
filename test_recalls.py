@@ -10,7 +10,6 @@ from datetime import date
 from email.message import EmailMessage
 from io import StringIO
 from pathlib import Path
-from urllib.error import URLError
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
@@ -115,6 +114,10 @@ class RecallNoticeTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with patch("recalls.read_cache", return_value=[]), patch(
                 "recalls.fetch_recent_notices", return_value=[]
+            ), patch(
+                "recalls.fetch_recall_entries", return_value=[]
+            ), patch(
+                "recalls.fetch_service_bulletin_entries", return_value=[]
             ), patch("recalls.write_cache") as write_cache, redirect_stdout(output):
                 recalls.run()
 
@@ -221,6 +224,10 @@ class RecallNoticeTests(unittest.TestCase):
             "recalls.date", FixedDate
         ), patch("recalls.read_cache", return_value=[cached_notice]), patch(
             "recalls.fetch_recent_notices", return_value=[cached_notice, new_notice]
+        ), patch(
+            "recalls.fetch_recall_entries", return_value=[]
+        ), patch(
+            "recalls.fetch_service_bulletin_entries", return_value=[]
         ), patch("recalls.send_email") as send, patch(
             "recalls.write_cache"
         ) as write_cache, redirect_stdout(StringIO()):
@@ -252,6 +259,10 @@ class RecallNoticeTests(unittest.TestCase):
             "recalls.date", FixedDate
         ), patch("recalls.read_cache", return_value=[]), patch(
             "recalls.fetch_recent_notices", return_value=[new_notice]
+        ), patch(
+            "recalls.fetch_recall_entries", return_value=[]
+        ), patch(
+            "recalls.fetch_service_bulletin_entries", return_value=[]
         ), patch(
             "recalls.send_email", side_effect=smtplib.SMTPException("delivery failed")
         ), patch("recalls.write_cache") as write_cache:
@@ -328,7 +339,7 @@ class RecallNoticeTests(unittest.TestCase):
             )
         )
 
-    def test_parse_manufacturer_and_service_bulletin_links(self):
+    def test_parse_recall_and_service_bulletin_links(self):
         html = """
         <html><body>
           <a href="/recalls/123">Vehicle Recall Campaign 123</a>
@@ -356,19 +367,28 @@ class RecallNoticeTests(unittest.TestCase):
         self.assertEqual(len(bulletin_entries), 1)
         self.assertIn("Technical Service Bulletin", bulletin_entries[0]["title"])
 
-    def test_manufacturer_source_failure_is_skipped(self):
+    def test_recall_and_bulletin_sources_use_only_generic_nhtsa_urls(self):
         with patch.dict(
             os.environ,
-            {"RECALL_MANUFACTURER_URLS": "https://blocked.example.com/recalls"},
+            {
+                "RECALL_MANUFACTURER_URLS": "https://blocked.example.com/recalls",
+                "RECALL_SERVICE_BULLETIN_URLS": "https://manufacturer.example.com/tsbs",
+            },
             clear=True,
-        ), patch(
-            "recalls.fetch_html",
-            side_effect=URLError("source unavailable"),
-        ):
+        ), patch("recalls.fetch_html", return_value="") as fetch_html:
             self.assertEqual(
-                recalls.fetch_manufacturer_entries(date(2026, 12, 3)),
+                recalls.fetch_recall_entries(date(2026, 12, 3)),
                 [],
             )
+            self.assertEqual(
+                recalls.fetch_service_bulletin_entries(date(2026, 12, 3)),
+                [],
+            )
+
+        self.assertEqual(
+            [call.args[0] for call in fetch_html.call_args_list],
+            list(recalls.RECALL_URLS + recalls.SERVICE_BULLETIN_URLS),
+        )
 
     def test_cache_keeps_only_last_seven_days_and_deduplicates(self):
         entries = [

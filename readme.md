@@ -1,11 +1,10 @@
 # Daily U.S. Automotive Recall Digest
 
 This Python script searches the U.S. Federal Register for recent notices from
-the National Highway Traffic Safety Administration (NHTSA), configured
-manufacturer recall pages, and configured service-bulletin pages. It filters
-for automotive recall-related notices and bulletins, and emails a daily digest.
-It keeps sent notice IDs for the latest seven calendar days in
-'_cache/recalls.txt'.
+the National Highway Traffic Safety Administration (NHTSA), and scans
+NHTSA-wide recall and service-bulletin sources. It filters for automotive
+recall-related notices and bulletins, and emails a daily digest. It keeps sent
+notice IDs for the latest seven calendar days in '_cache/recalls.txt'.
 
 ## License
 
@@ -20,12 +19,7 @@ all-vehicle daily feed. The digest combines several types of source rather than
 serving as a complete recall database:
 
 - Recent Federal Register notices published by NHTSA.
-- Public recall pages published by NHTSA and major manufacturers.
-- Public NHTSA and manufacturer pages that contain service-bulletin links.
-
-Configured recall sources include NHTSA, Ford, GM, Mopar/Chrysler, Toyota,
-Honda, Hyundai, Kia, Nissan, and Subaru. Configured service-bulletin sources
-include NHTSA's vehicle and ODI technical-service-bulletin pages.
+- NHTSA-wide recall and vehicle/ODI service-bulletin pages.
 Do not treat this application as a substitute for checking NHTSA or the
 manufacturer's lookup for vehicles in your fleet:
 
@@ -37,20 +31,17 @@ The daily search therefore covers yesterday and today by date (rather than an
 exact rolling 24-hour timestamp window); the cache prevents repeat notices
 from being emailed on consecutive runs.
 
-Manufacturer and bulletin pages are HTML pages, not standardized APIs. The
-script reads links from those pages, accepts recall/campaign links and
-service-bulletin/technical-service-bulletin/TSB/field-action links, and uses
-an ISO or written publication date found in the link text when one is available.
-If no date is found, the page entry is assigned today's date. Page layouts,
-navigation links, and link text can change without notice, so source URLs and
-page content should be reviewed periodically.
+The general NHTSA bulletin pages are HTML pages, not standardized APIs. The
+script reads service-bulletin/technical-service-bulletin/TSB/field-action links
+and uses an ISO or written publication date found in the link text when one is
+available. If no date is found, the page entry is assigned today's date. Page
+layouts, navigation links, and link text can change without notice.
 
 ## Requirements
 
 - Windows 10/11 or Windows Server
 - Python 3.9 or later
-- Internet access to `www.federalregister.gov` and the configured recall and
-  service-bulletin websites
+- Internet access to `www.federalregister.gov` and `www.nhtsa.gov`
 - An SMTP account that permits sending mail
 
 The script uses only the Python standard library.
@@ -106,9 +97,6 @@ The supported variables are:
 | `RECALL_EMAIL_TO` | One or more recipient addresses, separated by commas |
 | `RECALL_SMTP_PORT` | SMTP port number; commonly `587` for STARTTLS or `465` for implicit TLS |
 | `RECALL_SMTP_PASSWORD` | SMTP password or app password when authentication is required |
-| `RECALL_MANUFACTURER_URLS` | Comma-separated manufacturer and NHTSA recall pages |
-| `RECALL_SERVICE_BULLETIN_URLS` | Comma-separated NHTSA and manufacturer service-bulletin pages |
-
 The template contains these variables:
 
 ```text
@@ -118,49 +106,19 @@ RECALL_EMAIL_FROM=[EMAIL SENDER]
 RECALL_EMAIL_TO=[COMMA SEPARATED EMAIL RECIPIENT LIST]
 RECALL_SMTP_PORT=[DEFAULT PORT]
 RECALL_SMTP_PASSWORD=[PASSWORD]
-RECALL_MANUFACTURER_URLS=https://www.nhtsa.gov/recalls,https://www.ford.com/support/recalls/
-RECALL_SERVICE_BULLETIN_URLS=https://www.nhtsa.gov/vehicle,https://static.nhtsa.gov/odi/tsbs/
 ```
 
 For example, set `RECALL_SMTP_PORT` to the numeric port given by your provider
 (usually `587`); do not leave the `[DEFAULT PORT]` placeholder in place.
 Separate multiple `RECALL_EMAIL_TO` addresses with commas.
 
-## Update recall and service-bulletin sources
+## Recall and service-bulletin sources
 
-Source URLs are stored in `defaults.txt` in these variables:
-
-- `RECALL_MANUFACTURER_URLS` contains recall and campaign pages.
-- `RECALL_SERVICE_BULLETIN_URLS` contains service-bulletin and TSB pages.
-
-Separate multiple URLs with commas. The script accepts HTTP or HTTPS URLs and
-will reject malformed or non-web URLs. For example:
-
-```text
-RECALL_MANUFACTURER_URLS=https://example.com/recalls,https://www.nhtsa.gov/recalls
-RECALL_SERVICE_BULLETIN_URLS=https://example.com/service-bulletins
-```
-
-Do not include quotes around the value. A Windows environment variable with
-the same name overrides the value in `defaults.txt`.
-
-To update a source:
-
-1. Open `defaults.txt` and replace the changed URL or add a public recall or
-   bulletin index URL.
-2. Remove a source from the comma-separated list if the manufacturer or NHTSA
-   page is retired.
-3. Run `py -3 recalls.py --dry-run` to verify that the script can fetch and
-   parse each page.
-4. Review the printed links and titles for relevance. Unexpected matches may
-   require removing the source or restoring the previous URL.
-5. Run `py -3 -m unittest -v` after source-related code changes.
-
-If a website moves or blocks the script, the source link may fail with an HTTP
-or network error. Replacing the URL in `defaults.txt` is sufficient for normal
-site moves. If the HTML structure or link wording changes, update the parsing
-logic in `recalls.py` and add or adjust the matching unit test in
-`test_recalls.py`.
+The script uses the Federal Register's NHTSA notice search and general NHTSA
+recall and vehicle/ODI pages. It does not fetch manufacturer-specific lookup
+pages, which may require a VIN or reject automated requests. The general
+source URLs are defined in `recalls.py`; if NHTSA changes them, update those
+URLs and verify the parser with `py -3 -m unittest -v`.
 
 The configured SMTP server advertises AUTH LOGIN/PLAIN. Set both username and
 password for authenticated sending. `send_email.py` prompts for the password
@@ -213,8 +171,8 @@ From the project folder, run:
 py -3 -m unittest -v
 ```
 
-The suite covers recall filtering and pagination, manufacturer and bulletin
-link parsing, cache retention and deduplication, SMTP configuration and
+The suite covers recall filtering and pagination, bulletin-link parsing and
+source selection, cache retention and deduplication, SMTP configuration and
 sending behavior, and fallback output. Network requests and email delivery
 are mocked, so the tests do not contact external sources or send email.
 

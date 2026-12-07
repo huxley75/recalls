@@ -4,5 +4,3 @@ RECALL_EMAIL_FROM=[EMAIL SENDER]
 RECALL_EMAIL_TO=[COMMA SEPARATED EMAIL RECIPIENT LIST]
 RECALL_SMTP_PORT=[DEFAULT PORT]
 RECALL_SMTP_PASSWORD=[PASSWORD]
-RECALL_MANUFACTURER_URLS=https://www.nhtsa.gov/recalls,https://www.ford.com/support/recalls/,https://experience.gm.com/ownercenter/recalls,https://www.mopar.com/en-us/my-vehicle/recalls.html,https://www.toyota.com/recall/,https://owners.honda.com/service-maintenance/recalls,https://owners.hyundaiusa.com/us/en/recalls,https://www.kia.com/us/en/recall,https://www.nissanusa.com/recalls-vin.html,https://www.subaru.com/vehicle-recall
-RECALL_SERVICE_BULLETIN_URLS=https://www.nhtsa.gov/vehicle,https://static.nhtsa.gov/odi/tsbs/

@@ -28,19 +28,9 @@ AUTOMOTIVE_TERMS = re.compile(
     r"\b(vehicle|vehicles|motor vehicle|automobile|automotive|car|cars|truck|trucks|tire|tires)\b",
     re.IGNORECASE,
 )
-RECALL_SOURCE_URLS = (
+RECALL_URLS = (
     "https://www.nhtsa.gov/recalls",
-    "https://www.ford.com/support/recalls/",
-    "https://experience.gm.com/ownercenter/recalls",
-    "https://www.mopar.com/en-us/my-vehicle/recalls.html",
-    "https://www.toyota.com/recall/",
-    "https://owners.honda.com/service-maintenance/recalls",
-    "https://owners.hyundaiusa.com/us/en/recalls",
-    "https://www.kia.com/us/en/recall",
-    "https://www.nissanusa.com/recalls-vin.html",
-    "https://www.subaru.com/vehicle-recall",
 )
-MANUFACTURER_URLS = RECALL_SOURCE_URLS
 SERVICE_BULLETIN_URLS = (
     "https://www.nhtsa.gov/vehicle",
     "https://static.nhtsa.gov/odi/tsbs/",
@@ -237,35 +227,19 @@ def parse_source_entries(html, source_url, today, entry_type):
     return entries
 
 
-def split_source_urls(value):
-    if not value:
-        return []
-    return [
-        url.strip()
-        for url in re.split(r"[,;\r\n]+", value)
-        if url.strip()
-    ]
-
-
-def fetch_manufacturer_entries(today):
-    urls = split_source_urls(os.environ.get("RECALL_MANUFACTURER_URLS"))
+def fetch_recall_entries(today):
     entries = []
-    for url in urls:
-        if urlparse(url).scheme not in ("https", "http"):
-            raise ValueError("Manufacturer source URL must use HTTP or HTTPS")
+    for url in RECALL_URLS:
         try:
             entries.extend(parse_source_entries(fetch_html(url), url, today, "recall"))
         except (OSError, URLError, RuntimeError) as error:
-            print("Skipping manufacturer source %s: %s" % (url, error), file=sys.stderr)
+            print("Skipping recall source %s: %s" % (url, error), file=sys.stderr)
     return entries
 
 
 def fetch_service_bulletin_entries(today):
-    urls = split_source_urls(os.environ.get("RECALL_SERVICE_BULLETIN_URLS"))
     entries = []
-    for url in urls:
-        if urlparse(url).scheme not in ("https", "http"):
-            raise ValueError("Service bulletin source URL must use HTTP or HTTPS")
+    for url in SERVICE_BULLETIN_URLS:
         try:
             entries.extend(parse_source_entries(fetch_html(url), url, today, "service bulletin"))
         except (OSError, URLError, RuntimeError) as error:
@@ -436,12 +410,9 @@ def create_message(new_notices, today, start_date):
 
     generic_source_urls = [
         "https://www.federalregister.gov/",
-        "https://www.nhtsa.gov/recalls",
-        "https://www.nhtsa.gov/vehicle",
     ]
-    generic_source_urls.extend(split_source_urls(os.environ.get("RECALL_MANUFACTURER_URLS")))
-    generic_source_urls.extend(split_source_urls(os.environ.get("RECALL_SERVICE_BULLETIN_URLS")))
-
+    generic_source_urls.extend(RECALL_URLS)
+    generic_source_urls.extend(SERVICE_BULLETIN_URLS)
     footer_links = []
     seen_footer_urls = set()
     for source_url in generic_source_urls:
@@ -553,7 +524,7 @@ def run(dry_run=False):
     known_ids = {item["id"] for item in retained_cache}
 
     recent_notices = fetch_recent_notices(today)
-    recent_notices += fetch_manufacturer_entries(today)
+    recent_notices += fetch_recall_entries(today)
     recent_notices += fetch_service_bulletin_entries(today)
     recent_notices = keep_last_week(recent_notices, today)
     new_notices = sorted(

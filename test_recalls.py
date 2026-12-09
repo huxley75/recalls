@@ -5,7 +5,7 @@ import os
 import smtplib
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from email.message import EmailMessage
 from io import StringIO
@@ -125,6 +125,28 @@ class RecallNoticeTests(unittest.TestCase):
         self.assertIn("No new matching automotive recall notices", output.getvalue())
         write_cache.assert_not_called()
 
+    def test_main_overwrites_log_and_records_fatal_errors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "output.log"
+            log_path.write_text("stale log entry\n", encoding="utf-8")
+            try:
+                with patch("recalls.ROOT", Path(directory)), patch(
+                    "recalls.load_defaults"
+                ), patch("recalls.run", side_effect=RuntimeError("test failure")), patch(
+                    "sys.argv", ["recalls.py"]
+                ), redirect_stderr(StringIO()):
+                    self.assertEqual(recalls.main(), 1)
+
+                log_content = log_path.read_text(encoding="utf-8")
+                self.assertNotIn("stale log entry", log_content)
+                self.assertIn("Starting recall digest script", log_content)
+                self.assertIn("Recall digest failed", log_content)
+                self.assertIn("RuntimeError: test failure", log_content)
+            finally:
+                for handler in recalls.LOGGER.handlers[:]:
+                    recalls.LOGGER.removeHandler(handler)
+                    handler.close()
+
     def test_defaults_load_and_environment_values_take_precedence(self):
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as defaults_file:
             defaults_file.write("RECALL_EMAIL_TO=default@example.com\n")
@@ -165,6 +187,21 @@ class RecallNoticeTests(unittest.TestCase):
         self.assertIn("View specific recall source", html_part.get_content())
         self.assertIn("General sources:", html_part.get_content())
         self.assertIn("style=\"padding:12px 20px;border-top:1px solid #e1e5ea;font-size:11px", html_part.get_content())
+
+    def test_digest_omits_sources_that_returned_forbidden(self):
+        blocked_urls = (
+            "https://www.nhtsa.gov/recalls",
+            "https://www.nhtsa.gov/vehicle",
+        )
+        self.assertFalse(any(url in recalls.RECALL_URLS for url in blocked_urls))
+        self.assertFalse(any(url in recalls.SERVICE_BULLETIN_URLS for url in blocked_urls))
+
+        message, _ = recalls.create_message([], date(2026, 12, 3), date(2026, 12, 2))
+        plain_part = message.get_body(preferencelist=("plain",))
+        html_part = message.get_body(preferencelist=("html",))
+        for url in blocked_urls:
+            self.assertNotIn(url, plain_part.get_content())
+            self.assertNotIn(url, html_part.get_content())
 
     def test_empty_federal_register_response_is_valid(self):
         class Response:

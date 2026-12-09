@@ -3,3 +3,4 @@ __pycache__/
 _cache/*
 !_cache/recalls.txt
 defaults.txt
+output.log

@@ -19,11 +19,10 @@ all-vehicle daily feed. The digest combines several types of source rather than
 serving as a complete recall database:
 
 - Recent Federal Register notices published by NHTSA.
-- NHTSA-wide recall and vehicle/ODI service-bulletin pages.
-Do not treat this application as a substitute for checking NHTSA or the
-manufacturer's lookup for vehicles in your fleet:
+- NHTSA's static ODI service-bulletin archive.
+Do not treat this application as a substitute for checking each vehicle using
+the appropriate government or manufacturer lookup:
 
-- [NHTSA Recalls](https://www.nhtsa.gov/recalls)
 - [NHTSA Recalls API](https://www.nhtsa.gov/nhtsa-datasets-and-apis)
 
 The Federal Register supplies publication dates rather than publication times.
@@ -31,7 +30,7 @@ The daily search therefore covers yesterday and today by date (rather than an
 exact rolling 24-hour timestamp window); the cache prevents repeat notices
 from being emailed on consecutive runs.
 
-The general NHTSA bulletin pages are HTML pages, not standardized APIs. The
+The NHTSA ODI bulletin archive is an HTML page, not a standardized API. The
 script reads service-bulletin/technical-service-bulletin/TSB/field-action links
 and uses an ISO or written publication date found in the link text when one is
 available. If no date is found, the page entry is assigned today's date. Page
@@ -41,7 +40,7 @@ layouts, navigation links, and link text can change without notice.
 
 - Windows 10/11 or Windows Server
 - Python 3.9 or later
-- Internet access to `www.federalregister.gov` and `www.nhtsa.gov`
+- Internet access to `www.federalregister.gov` and `static.nhtsa.gov`
 - An SMTP account that permits sending mail
 
 The script uses only the Python standard library.

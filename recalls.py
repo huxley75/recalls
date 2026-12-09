@@ -4,6 +4,7 @@ import argparse
 import calendar
 import html as html_lib
 import json
+import logging
 import os
 import re
 import smtplib
@@ -24,26 +25,27 @@ CACHE_PATH = ROOT / "_cache" / "recalls.txt"
 API_URL = "https://www.federalregister.gov/api/v1/documents.json"
 API_HOST = "www.federalregister.gov"
 USER_AGENT = "FleetRecallDigest/1.0"
+LOGGER = logging.getLogger(__name__)
 AUTOMOTIVE_TERMS = re.compile(
     r"\b(vehicle|vehicles|motor vehicle|automobile|automotive|car|cars|truck|trucks|tire|tires)\b",
     re.IGNORECASE,
 )
-RECALL_URLS = (
-    "https://www.nhtsa.gov/recalls",
-)
+RECALL_URLS = ()
 SERVICE_BULLETIN_URLS = (
-    "https://www.nhtsa.gov/vehicle",
     "https://static.nhtsa.gov/odi/tsbs/",
 )
 
 
 def load_defaults(path=DEFAULTS_PATH):
+    LOGGER.info("Loading defaults from %s", path)
     try:
         with path.open("r", encoding="utf-8") as defaults_file:
             lines = defaults_file.readlines()
     except FileNotFoundError:
+        LOGGER.info("Defaults file not found; continuing with environment settings")
         return
 
+    loaded_count = 0
     for line_number, line in enumerate(lines, start=1):
         value = line.strip()
         if not value or value.startswith("#"):
@@ -56,6 +58,8 @@ def load_defaults(path=DEFAULTS_PATH):
         if not re.fullmatch(r"RECALL_[A-Z0-9_]+", name):
             raise ValueError("%s:%d: invalid recall setting name" % (path, line_number))
         os.environ.setdefault(name, default.strip())
+        loaded_count += 1
+    LOGGER.info("Loaded %d default setting(s)", loaded_count)
 
 
 def is_automotive_recall_notice(document):
@@ -70,6 +74,7 @@ def is_automotive_recall_notice(document):
 
 
 def fetch_page(url):
+    LOGGER.info("Fetching Federal Register API page")
     request = Request(url, headers={"User-Agent": USER_AGENT})
     with urlopen(request, timeout=30) as response:
         if response.status != 200:
@@ -79,6 +84,7 @@ def fetch_page(url):
         payload["results"] = []
     if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
         raise ValueError("Federal Register API returned an unexpected response")
+    LOGGER.info("Received %d Federal Register result(s)", len(payload["results"]))
     return payload
 
 
@@ -128,6 +134,7 @@ def fetch_recent_notices(today):
         else:
             url = ""
 
+    LOGGER.info("Collected %d Federal Register recall notice(s)", len(notices))
     return notices
 
 
@@ -183,6 +190,7 @@ def _extract_entry_date(text, today):
 
 
 def fetch_html(url):
+    LOGGER.info("Fetching source page %s", url)
     request = Request(url, headers={"User-Agent": USER_AGENT})
     with urlopen(request, timeout=30) as response:
         if response.status != 200:
@@ -231,8 +239,11 @@ def fetch_recall_entries(today):
     entries = []
     for url in RECALL_URLS:
         try:
-            entries.extend(parse_source_entries(fetch_html(url), url, today, "recall"))
+            source_entries = parse_source_entries(fetch_html(url), url, today, "recall")
+            entries.extend(source_entries)
+            LOGGER.info("Collected %d recall entry/entries from %s", len(source_entries), url)
         except (OSError, URLError, RuntimeError) as error:
+            LOGGER.warning("Skipping recall source %s: %s", url, error)
             print("Skipping recall source %s: %s" % (url, error), file=sys.stderr)
     return entries
 
@@ -241,17 +252,26 @@ def fetch_service_bulletin_entries(today):
     entries = []
     for url in SERVICE_BULLETIN_URLS:
         try:
-            entries.extend(parse_source_entries(fetch_html(url), url, today, "service bulletin"))
+            source_entries = parse_source_entries(fetch_html(url), url, today, "service bulletin")
+            entries.extend(source_entries)
+            LOGGER.info(
+                "Collected %d service-bulletin entry/entries from %s",
+                len(source_entries),
+                url,
+            )
         except (OSError, URLError, RuntimeError) as error:
+            LOGGER.warning("Skipping service-bulletin source %s: %s", url, error)
             print("Skipping service-bulletin source %s: %s" % (url, error), file=sys.stderr)
     return entries
 
 
 def read_cache(path=CACHE_PATH):
+    LOGGER.info("Reading recall cache from %s", path)
     try:
         with path.open("r", encoding="utf-8") as cache_file:
             cached = json.load(cache_file)
     except FileNotFoundError:
+        LOGGER.info("Recall cache does not exist yet")
         return []
 
     if not isinstance(cached, list):
@@ -261,6 +281,7 @@ def read_cache(path=CACHE_PATH):
             isinstance(item.get(key), str) for key in ("id", "date", "title", "url")
         ):
             raise ValueError("Recall cache contains an invalid entry")
+    LOGGER.info("Loaded %d cached recall entry/entries", len(cached))
     return cached
 
 
@@ -278,6 +299,7 @@ def keep_last_week(entries, today):
 
 
 def write_cache(entries, path=CACHE_PATH):
+    LOGGER.info("Writing %d recall entry/entries to cache %s", len(entries), path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
@@ -292,6 +314,7 @@ def write_cache(entries, path=CACHE_PATH):
             temporary_file.write("\n")
             temporary_path = temporary_file.name
         os.replace(temporary_path, path)
+        LOGGER.info("Recall cache updated")
     finally:
         if temporary_path and os.path.exists(temporary_path):
             os.unlink(temporary_path)
@@ -339,9 +362,8 @@ def create_message(new_notices, today, start_date):
         [
             "",
             "General sources:",
-            "- U.S. Federal Register/NHTSA: https://www.federalregister.gov/",
-            "- NHTSA Recalls: https://www.nhtsa.gov/recalls",
-            "- NHTSA Vehicle/ODI: https://www.nhtsa.gov/vehicle",
+            "- U.S. Federal Register/NHTSA notices: https://www.federalregister.gov/",
+            "- NHTSA ODI service-bulletin archive: https://static.nhtsa.gov/odi/tsbs/",
         ]
     )
     message.set_content("\n".join(lines))
@@ -501,9 +523,11 @@ def send_email(message, recipients):
     if bool(username) != bool(password):
         raise ValueError("Set both RECALL_SMTP_USERNAME and RECALL_SMTP_PASSWORD, or neither")
 
+    LOGGER.info("Connecting to SMTP server on port %d", port)
     if port == 465:
         with smtplib.SMTP_SSL(host, port, timeout=30) as server:
             if username:
+                LOGGER.info("Authenticating with SMTP server")
                 server.login(username, password)
             server.send_message(message, to_addrs=recipients)
     else:
@@ -512,16 +536,20 @@ def send_email(message, recipients):
             server.starttls()
             server.ehlo()
             if username:
+                LOGGER.info("Authenticating with SMTP server")
                 server.login(username, password)
             server.send_message(message, to_addrs=recipients)
+    LOGGER.info("Email sent to %d recipient(s)", len(recipients))
 
 
 def run(dry_run=False):
+    LOGGER.info("Starting recall digest workflow (dry_run=%s)", dry_run)
     today = date.today()
     start_date = today - timedelta(days=1)
     cached = read_cache()
     retained_cache = keep_last_week(cached, today)
     known_ids = {item["id"] for item in retained_cache}
+    LOGGER.info("Retained %d cached entry/entries from the past week", len(retained_cache))
 
     recent_notices = fetch_recent_notices(today)
     recent_notices += fetch_recall_entries(today)
@@ -531,15 +559,23 @@ def run(dry_run=False):
         (notice for notice in recent_notices if notice["id"] not in known_ids),
         key=lambda item: (item["date"], item["title"].casefold()),
     )
+    LOGGER.info(
+        "Found %d recent entry/entries, including %d new item(s)",
+        len(recent_notices),
+        len(new_notices),
+    )
     message, recipients = create_message(new_notices, today, start_date)
+    LOGGER.info("Created digest message for %d recipient(s)", len(recipients))
     plain_part = message.get_body(preferencelist=("plain",))
     plain_text = plain_part.get_content() if plain_part else message.get_content()
 
     if dry_run:
+        LOGGER.info("Dry run complete; email and cache updates were skipped")
         print(plain_text, end="")
         return
 
     if not smtp_is_configured():
+        LOGGER.info("SMTP is not fully configured; displaying digest locally")
         print("SMTP is not fully configured; displaying the digest locally instead of emailing it.")
         print(plain_text, end="")
         return
@@ -548,22 +584,54 @@ def run(dry_run=False):
     updated_cache = keep_last_week(retained_cache + recent_notices, today)
     write_cache(updated_cache)
     print("Sent daily recall digest to %d recipient(s)." % len(recipients))
+    LOGGER.info("Recall digest workflow completed")
+
+
+def configure_logging():
+    for handler in LOGGER.handlers[:]:
+        LOGGER.removeHandler(handler)
+        handler.close()
+
+    LOGGER.setLevel(logging.INFO)
+    log_handler = logging.FileHandler(ROOT / "output.log", mode="w", encoding="utf-8")
+    log_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    LOGGER.addHandler(log_handler)
+
+
+class _LoggingArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        LOGGER.error("Command-line argument error: %s", message)
+        super().error(message)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Email a daily digest of recent U.S. automotive recall notices.")
+    configure_logging()
+    LOGGER.info("Starting recall digest script")
+    parser = _LoggingArgumentParser(
+        description="Email a daily digest of recent U.S. automotive recall notices."
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Fetch and print the digest without sending email or changing the cache.",
     )
-    arguments = parser.parse_args()
+    try:
+        arguments = parser.parse_args()
+    except SystemExit as error:
+        if error.code:
+            LOGGER.error("Command-line argument parsing failed with exit code %s", error.code)
+        else:
+            LOGGER.info("Help requested; exiting")
+        raise
+    LOGGER.info("Command-line arguments parsed")
     try:
         load_defaults()
         run(dry_run=arguments.dry_run)
-    except (KeyError, OSError, URLError, ValueError, RuntimeError, smtplib.SMTPException) as error:
+    except Exception as error:
+        LOGGER.exception("Recall digest failed")
         print("Recall digest failed: %s" % error, file=sys.stderr)
         return 1
+    LOGGER.info("Recall digest script completed successfully")
     return 0
 
 

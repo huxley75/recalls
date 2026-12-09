@@ -40,5 +40,11 @@
     "date": "2026-12-07",
     "title": "[Recall] Safety Recalls & Service Campaigns",
     "url": "https://www.toyota.com/recall/"
+  },
+  {
+    "id": "2026-24892",
+    "date": "2026-12-09",
+    "title": "Denial of Motor Vehicle Defect Petition, DP23002",
+    "url": "https://www.federalregister.gov/documents/2026/12/09/2026-24892/denial-of-motor-vehicle-defect-petition-dp23002"
   }
 ]
